@@ -17,7 +17,9 @@ import { useSyncExternalStore } from "react";
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 
-export const THEME_STORAGE_KEY = "sbcv:theme";
+// SINGBOX-UI: shared with the management app (frontend/lib/theme.tsx) so theme is consistent
+// across / and /editor/ (same-origin localStorage). Both use "light" | "dark" | "system".
+export const THEME_STORAGE_KEY = "singbox_theme_mode";
 
 // Browser-UI colors per resolved theme (= --surface-app values).
 const THEME_COLORS: Record<ResolvedTheme, string> = {

@@ -4,6 +4,8 @@ import {
   ChevronDown,
   CircleAlert,
   CircleX,
+  CloudDownload,
+  CloudUpload,
   Download,
   ExternalLink,
   FileCheck2,
@@ -15,6 +17,8 @@ import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { ChangeEvent } from "react";
 import { blockingExportErrors, exportConfigGated } from "./exportConfig";
+import { createConfigExport } from "../domain/serialization";
+import { AuthRequiredError, loadConfig, restartContainer, saveConfig } from "../integration/singboxUiApi";
 import { LazyLayerBoundary } from "./LazyLayerBoundary";
 import { summarizeDiagnostics } from "../domain/diagnostics";
 import { nodeIdForDiagnosticPath } from "../domain/diagnosticTargets";
@@ -201,6 +205,63 @@ export function TopBar() {
     }
   }
 
+  // SINGBOX-UI: pull the live config.json off the backend onto the canvas.
+  async function handleLoadFromServer() {
+    if (
+      configHasContent(useProjectStore.getState().config) &&
+      !window.confirm("从服务器加载会覆盖当前画布配置，继续？")
+    )
+      return;
+    try {
+      const text = await loadConfig();
+      const result = importJson(text, { snapshot: true });
+      const { pushToast, undo } = useProjectStore.getState();
+      if (result.ok) {
+        pushToast({ message: "已从服务器加载配置", tone: "success", action: { label: "撤销", onAct: undo } });
+      } else {
+        pushToast({ message: `加载失败：${result.error}`, tone: "error", durationMs: 8000 });
+      }
+    } catch (error) {
+      if (error instanceof AuthRequiredError) return;
+      useProjectStore.getState().pushToast({ message: (error as Error).message, tone: "error", durationMs: 8000 });
+    }
+  }
+
+  // SINGBOX-UI: gate exactly like Export (structural errors hard-block, warnings confirm),
+  // but push the normalized config to the backend and offer to restart the container.
+  async function handlePublish() {
+    let gateDiagnostics = diagnostics;
+    if (officialCheckConfigured) {
+      await runOfficialCheck();
+      gateDiagnostics = [...diagnostics, ...useProjectStore.getState().officialDiagnostics];
+    }
+    const blockers = blockingExportErrors(gateDiagnostics);
+    const { pushToast } = useProjectStore.getState();
+    if (blockers.length > 0) {
+      pushToast({
+        message: `发布前请先修复 ${blockers.length} 个结构性错误`,
+        tone: "error",
+      });
+      setPopoverOpen(true);
+      return;
+    }
+    const warnings = gateDiagnostics.filter((d) => d.level === "warning" && d.source === "semantic");
+    if (warnings.length > 0 && !window.confirm(`配置有 ${warnings.length} 个警告，仍要发布吗？`)) return;
+
+    const configText = createConfigExport(useProjectStore.getState().config).contents;
+    try {
+      await saveConfig(configText);
+      pushToast({ message: "配置已保存到服务器", tone: "success" });
+      if (window.confirm("是否重启 sing-box 容器以应用新配置？")) {
+        await restartContainer();
+        useProjectStore.getState().pushToast({ message: "sing-box 已重启，新配置生效", tone: "success" });
+      }
+    } catch (error) {
+      if (error instanceof AuthRequiredError) return;
+      useProjectStore.getState().pushToast({ message: (error as Error).message, tone: "error", durationMs: 8000 });
+    }
+  }
+
   async function handleImport(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -256,6 +317,10 @@ export function TopBar() {
                 <span>sing-box configuration visualizer</span>
               </div>
             </div>
+            <a className="brand-menu__item" role="menuitem" href="/">
+              <ExternalLink size={17} />
+              <span>返回管理台</span>
+            </a>
             <button
               type="button"
               className="brand-menu__item"
@@ -279,6 +344,19 @@ export function TopBar() {
             >
               <Braces size={17} />
               <span>View JSON</span>
+            </button>
+            <button
+              type="button"
+              className="brand-menu__item"
+              role="menuitem"
+              data-testid="load-from-server"
+              onClick={() => {
+                setBrandMenuOpen(false);
+                void handleLoadFromServer();
+              }}
+            >
+              <CloudDownload size={17} />
+              <span>从服务器加载</span>
             </button>
             <button
               type="button"
@@ -312,6 +390,26 @@ export function TopBar() {
               <Download size={17} />
               <span>Export JSON</span>
             </button>
+            <button
+              type="button"
+              className="brand-menu__item"
+              role="menuitem"
+              data-testid="publish-button"
+              disabled={exportBlockers.length > 0}
+              aria-disabled={exportBlockers.length > 0}
+              title={
+                exportBlockers.length > 0
+                  ? `发布前请先修复 ${exportBlockers.length} 个结构性错误`
+                  : "保存配置到服务器并可选择重启 sing-box 容器使其生效"
+              }
+              onClick={() => {
+                setBrandMenuOpen(false);
+                void handlePublish();
+              }}
+            >
+              <CloudUpload size={17} />
+              <span>发布并应用</span>
+            </button>
             <div className="brand-menu__theme" role="group" aria-label="Theme">
               {(
                 [
@@ -342,21 +440,23 @@ export function TopBar() {
         ) : null}
       </div>
       <div className="topbar-actions">
-        <label className="channel-select">
-          <span>Target</span>
-          <select
-            aria-label="Sing-box target"
-            title="Which sing-box build to validate against. Stable (1.13) is the released version; testing (1.14) has newer features not yet in stable — pick the one your sing-box binary runs."
-            value={target.id}
-            onChange={(event) => setTarget(event.target.value as SingBoxTargetId)}
-          >
-            {SING_BOX_TARGETS.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {SING_BOX_TARGETS.length > 1 ? (
+          <label className="channel-select">
+            <span>Target</span>
+            <select
+              aria-label="Sing-box target"
+              title="Which sing-box build to validate against."
+              value={target.id}
+              onChange={(event) => setTarget(event.target.value as SingBoxTargetId)}
+            >
+              {SING_BOX_TARGETS.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <button type="button" onClick={runCheck} disabled={busy}>
           <FileCheck2 size={15} />
           Check

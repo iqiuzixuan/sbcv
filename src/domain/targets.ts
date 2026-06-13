@@ -8,10 +8,11 @@ export type SingBoxTargetOption = {
   binaryName: SingBoxBinaryName;
 };
 
+// SINGBOX-UI: this deployment validates against the single sing-box image the Go backend runs
+// (see server/services/docker.go SingBoxVersion). Upstream's Testing/Stable/Legacy channel choice is
+// irrelevant here — the real `sing-box check` is the authority. Keep the version aligned with the image.
 export const SING_BOX_TARGETS: SingBoxTargetOption[] = [
-  { id: "1.13-stable", label: "1.13 stable", channel: "stable", version: "1.13", binaryName: "sing-box-stable" },
-  { id: "1.12-stable", label: "1.12 Legacy", channel: "stable", version: "1.12", binaryName: "sing-box-1.12" },
-  { id: "1.14-testing", label: "1.14 testing", channel: "testing", version: "1.14", binaryName: "sing-box-testing" },
+  { id: "1.13-stable", label: "已部署 (1.13)", channel: "stable", version: "1.13", binaryName: "sing-box-stable" },
 ];
 
 export function targetFromVersion(channel: SingBoxChannel, version: string): SingBoxTargetOption {

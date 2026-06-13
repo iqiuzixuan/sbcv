@@ -37,6 +37,7 @@ import type { TemplatePresetId } from "../domain/templates";
 import { TESTING_RESOURCE_MIN_VERSION, typeMinVersion } from "../domain/minVersions";
 import { atLeast } from "../domain/targets";
 import { useProjectStore } from "../state/useProjectStore";
+import { SubscriptionPalette } from "../integration/SubscriptionPalette"; // SINGBOX-UI
 
 // Resolve a Palette item's `kind` to a node {kind, type} so its icon comes from the shared registry
 // (IC-P1-3 single source). Items that are not a creatable node (templates, shared fields, geoip,
@@ -387,6 +388,7 @@ export function Palette() {
   const [query, setQuery] = useState("");
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [subsOpen, setSubsOpen] = useState(false); // SINGBOX-UI: subscription nodes section
   const [activeGroupTitle, setActiveGroupTitle] = useState<string | null>(null);
   const [loadedTemplateId, setLoadedTemplateId] = useState<TemplatePresetId | null>(null);
   const {
@@ -475,6 +477,7 @@ export function Palette() {
           onClick={() => {
             setTemplatesOpen((open) => !open);
             setLibraryOpen(false);
+            setSubsOpen(false);
             setActiveGroupTitle(null);
           }}
         >
@@ -488,6 +491,7 @@ export function Palette() {
           onClick={() => {
             setLibraryOpen((open) => !open);
             setTemplatesOpen(false);
+            setSubsOpen(false);
             setActiveGroupTitle(null);
           }}
         >
@@ -495,7 +499,22 @@ export function Palette() {
           <span>Library</span>
           <small>{libraryGroups.length}</small>
         </button>
+        {/* SINGBOX-UI: subscription nodes from the management backend */}
+        <button
+          type="button"
+          className={subsOpen ? "is-active" : ""}
+          onClick={() => {
+            setSubsOpen((open) => !open);
+            setTemplatesOpen(false);
+            setLibraryOpen(false);
+            setActiveGroupTitle(null);
+          }}
+        >
+          <ChevronRight size={14} />
+          <span>订阅</span>
+        </button>
       </div>
+      {!query.trim() && subsOpen ? <SubscriptionPalette /> : null}
       {!query.trim() && templatesOpen && templateGroup ? (
         <PaletteSection
           group={templateGroup}

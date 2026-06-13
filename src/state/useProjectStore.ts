@@ -62,7 +62,7 @@ import { supportsDnsServerDialFields, supportsOutboundDialFields } from "../doma
 import { defaultVersionForChannel, targetById, targetFromVersion } from "../domain/targets";
 import { createTemplatePreset } from "../domain/templates";
 import type { TemplatePresetId } from "../domain/templates";
-import type { Diagnostic, EntityRef, ProjectLayout, SbcProject, SingBoxChannel, SingBoxConfig, SingBoxTargetId } from "../domain/types";
+import type { Diagnostic, EntityRef, OutboundConfig, ProjectLayout, SbcProject, SingBoxChannel, SingBoxConfig, SingBoxTargetId } from "../domain/types";
 
 type PanelTab = "rules" | "dns" | "json" | "diagnostics";
 type PortDirection = "input" | "output";
@@ -175,6 +175,9 @@ type ProjectStore = {
   loadTemplatePreset: (id: TemplatePresetId) => void;
   loadMinimal: () => void;
   createFromPalette: (kind: string) => void;
+  // SINGBOX-UI: insert ready-made outbound objects (from the subscription manager) onto the canvas.
+  // Dedups by tag, preserves existing layout, undoable. Returns how many were added vs skipped.
+  addSubscriptionOutbounds: (outbounds: Record<string, unknown>[]) => { added: number; skipped: number };
   createNodeAndConnect: (
     sourceId: string,
     sourceHandle: string,
@@ -844,6 +847,44 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       globalPanelOpen: false,
       focusedNodeId: null,
     })),
+
+  // SINGBOX-UI: append subscription-provided outbounds to the canonical config + canvas.
+  addSubscriptionOutbounds: (outbounds) => {
+    const result = { added: 0, skipped: 0 };
+    set((state) => {
+      const existing = state.config.outbounds ?? [];
+      const existingTags = new Set(existing.map((o) => (o as { tag?: string }).tag).filter(Boolean) as string[]);
+      const toAdd: OutboundConfig[] = [];
+      for (const raw of outbounds) {
+        const tag = typeof raw.tag === "string" ? raw.tag : "";
+        if (!tag || existingTags.has(tag)) {
+          result.skipped += 1;
+          continue;
+        }
+        existingTags.add(tag);
+        toAdd.push(raw as OutboundConfig);
+      }
+      if (toAdd.length === 0) return state;
+      result.added = toAdd.length;
+
+      const config = { ...state.config, outbounds: [...existing, ...toAdd] };
+      // Stack new nodes in the outbound column; existing positions are preserved by nextLayout.
+      let layout = state.layout;
+      const baseY = 120 + existing.length * 120;
+      toAdd.forEach((o, i) => {
+        const tag = (o as { tag?: string }).tag;
+        if (tag) layout = nextLayout(layout, `outbound:${tag}`, 2160, baseY + i * 120);
+      });
+      const firstTag = (toAdd[0] as { tag?: string }).tag;
+      return {
+        ...sync(config, state.channel, state.version),
+        layout,
+        selectedId: firstTag ? `outbound:${firstTag}` : state.selectedId,
+        history: [...state.history, { config: state.config, layout: state.layout }].slice(-MAX_HISTORY),
+      };
+    });
+    return result;
+  },
 
   createFromPalette: (kind) =>
     set((state) => {
@@ -1828,7 +1869,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       const res = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        credentials: "omit",
+        credentials: "include", // SINGBOX-UI: same-origin Go backend needs the auth cookie
         body: JSON.stringify({ target: target.label, config }),
       });
       const data = (await res.json().catch(() => ({}))) as {

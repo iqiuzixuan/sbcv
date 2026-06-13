@@ -6,7 +6,7 @@
 (function () {
   var stored = null;
   try {
-    stored = localStorage.getItem("sbcv:theme");
+    stored = localStorage.getItem("singbox_theme_mode"); // SINGBOX-UI: shared with management app
   } catch (e) {
     /* storage unavailable: fall through to system */
   }
